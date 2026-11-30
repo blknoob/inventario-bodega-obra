@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title id="titulo-pagina">Materiales | Inventario de Bodega</title>
+  <title id="titulo-pagina">Materiales | Kubo DPC</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <meta name="apple-mobile-web-app-title" content="Kubo DPC" />
+  <meta name="application-name" content="Kubo DPC" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -366,12 +369,12 @@
     // comentado); si no está, se ignora en vez de romper el resto.
     const tituloSub = document.getElementById("titulo-sub");
     if (modoAlertas) {
-      document.getElementById("titulo-pagina").textContent = "Alertas de stock | Inventario de Bodega";
+      document.getElementById("titulo-pagina").textContent = "Alertas de stock | Kubo DPC";
       document.getElementById("titulo-h1").textContent = "Alertas de stock";
       if (tituloSub) tituloSub.textContent = "Materiales, EPPs y herramientas con stock bajo o agotado.";
     } else {
       const [titulo, subtitulo] = TITULOS_PAGINA[categoriaPagina] || ["Materiales", "Consumibles, equipos y otros materiales de obra. Los EPP y las Herramientas tienen su propia sección."];
-      document.getElementById("titulo-pagina").textContent = `${titulo} | Inventario de Bodega`;
+      document.getElementById("titulo-pagina").textContent = `${titulo} | Kubo DPC`;
       document.getElementById("titulo-h1").textContent = titulo;
       if (tituloSub) tituloSub.textContent = subtitulo;
     }
@@ -1623,7 +1626,22 @@
         if (enCajasInput) item.enCajas = enCajasInput.checked;
         const porCajaInput = fila.querySelector(".ie-por-caja");
         if (porCajaInput) item.porCaja = porCajaInput.value;
+        const adquisicionSelect = fila.querySelector(".ie-adquisicion");
+        if (adquisicionSelect) item.adquisicion = adquisicionSelect.value;
+        const empresaInput = fila.querySelector(".ie-empresa-arriendo");
+        if (empresaInput) item.empresaArriendo = empresaInput.value;
       });
+    }
+
+    // Un producto del PM es herramienta si ya existe como herramienta, o si
+    // es nuevo y se le eligió esa categoría (se lee del DOM si la fila está
+    // dibujada, para que valga lo recién elegido aunque no se haya
+    // sincronizado). Solo a esos se les ofrece "Comprada / Arrendada".
+    function esHerramientaItemPM(item, fila = null) {
+      const existente = item.existenteId ? materialesTodos.find((m) => m.id === item.existenteId) : null;
+      if (existente) return existente.categoria === "herramienta";
+      const categoria = fila?.querySelector(".ie-categoria")?.value ?? item.categoriaElegida;
+      return categoria === "herramienta";
     }
 
     // ── Productos que llegan en cajas ─────────────────────────────────
@@ -1710,6 +1728,21 @@
                 <input type="number" class="ie-minimo" min="0" step="any" value="${item.stockMinimo ?? 0}" />
               </div>
             </div>` : ""}
+            ${esHerramientaItemPM(item) ? `
+            <div class="row" style="margin-top:10px;">
+              <div class="field">
+                <label>Tipo de adquisición</label>
+                <select class="ie-adquisicion">
+                  <option value="comprada" ${item.adquisicion !== "arrendada" ? "selected" : ""}>Comprada</option>
+                  <option value="arrendada" ${item.adquisicion === "arrendada" ? "selected" : ""}>Arrendada (hay que devolverla)</option>
+                </select>
+              </div>
+              ${item.adquisicion === "arrendada" ? `
+              <div class="field">
+                <label>Empresa arrendadora</label>
+                <input type="text" class="ie-empresa-arriendo" maxlength="80" placeholder="Quién la arrendó" value="${esc(item.empresaArriendo || "")}" />
+              </div>` : ""}
+            </div>` : ""}
             <div class="field" style="margin-top:10px;">
               <label>Observación de recepción <span class="muted">(si llegó distinto a lo pedido)</span></label>
               <textarea class="ie-observacion" rows="2" maxlength="200" placeholder="Ej: llegaron 8 de 10, los otros 2 vienen después">${esc(item.observacionRecepcion || "")}</textarea>
@@ -1724,6 +1757,20 @@
 
     // "Viene en cajas": se redibuja la fila (cambian los campos); al
     // escribir cajas / unidades por caja / unidad, se recalcula el total.
+    // Categoría / tipo de adquisición: muestran u ocultan los campos de
+    // arriendo de esa fila (se redibuja y se devuelve el foco al campo).
+    itemsPedidoElegidosCont.addEventListener("change", (e) => {
+      const clase = e.target.classList?.contains("ie-categoria") ? "ie-categoria"
+        : e.target.classList?.contains("ie-adquisicion") ? "ie-adquisicion" : null;
+      if (!clase) return;
+      const fila = e.target.closest(".item-pedido-fila");
+      const id = fila?.getAttribute("data-item-id");
+      sincronizarItemsDesdeDom();
+      renderItemsPedidoElegidos();
+      const filaNueva = itemsPedidoElegidosCont.querySelector(`.item-pedido-fila[data-item-id="${id}"]`);
+      const empresa = clase === "ie-adquisicion" ? filaNueva?.querySelector(".ie-empresa-arriendo") : null;
+      (empresa || filaNueva?.querySelector(`.${clase}`))?.focus();
+    });
     itemsPedidoElegidosCont.addEventListener("change", (e) => {
       if (!e.target.classList?.contains("ie-en-cajas")) return;
       const fila = e.target.closest(".item-pedido-fila");
@@ -1904,6 +1951,9 @@
       // pedido, se eligen varios productos del PM a la vez (otro bloque).
       bloqueProductoManual.classList.toggle("hidden", hayPedido);
       bloqueItemsPedido.classList.toggle("hidden", !hayPedido);
+      // Con PM, comprada/arrendada se elige en cada herramienta del pedido.
+      bloqueTipoAdquisicion.classList.toggle("hidden", !modoHerramienta || !!origen || hayPedido);
+      camposArriendo.classList.toggle("hidden", !modoHerramienta || !!origen || hayPedido || eTipoAdquisicion.value !== "arrendada");
     }
 
     document.getElementById("btn-entrante").addEventListener("click", () => {
@@ -2018,7 +2068,9 @@
         // Tipo de adquisición (solo aplica en la página Herramientas): si
         // es arrendada, es la misma empresa para todos los productos de
         // este registro (igual que la factura/flete).
-        const tipoAdquisicion = modoHerramienta && !obraOrigen() ? eTipoAdquisicion.value : null;
+        // Con PM elegido, el tipo de adquisición va por producto (en cada
+        // fila de herramienta del pedido), no este selector general.
+        const tipoAdquisicion = modoHerramienta && !obraOrigen() && !pedidoSeleccionado ? eTipoAdquisicion.value : null;
         const empresaArriendo = tipoAdquisicion === "arrendada" ? document.getElementById("e-arriendo-empresa").value : "";
         if (tipoAdquisicion === "arrendada" && !empresaArriendo.trim()) {
           throw new Error("Indica la empresa arrendadora.");
@@ -2066,6 +2118,16 @@
               throw new Error(`${item.glosa}: ${errMinimo.message}`);
             }
           }
+          // Herramientas arrendadas: cada una necesita su empresa.
+          for (const item of itemsPMSeleccionados) {
+            const fila = itemsPedidoElegidosCont.querySelector(`.item-pedido-fila[data-item-id="${item.id}"]`);
+            if (!esHerramientaItemPM(item, fila) || fila.querySelector(".ie-adquisicion")?.value !== "arrendada") continue;
+            const campoEmpresa = fila.querySelector(".ie-empresa-arriendo");
+            if (!campoEmpresa?.value.trim()) {
+              if (campoEmpresa) llevarVistaA(campoEmpresa);
+              throw new Error(`${item.glosa}: indica la empresa arrendadora.`);
+            }
+          }
           let registrados = 0;
           for (const item of [...itemsPMSeleccionados]) {
             const fila = itemsPedidoElegidosCont.querySelector(`.item-pedido-fila[data-item-id="${item.id}"]`);
@@ -2081,6 +2143,8 @@
               // orden de compra se descuenta en cajas (la unidad del PM).
               const cantidadFila = Number(fila.querySelector(".ie-cantidad").value);
               const porCaja = Number(fila.querySelector(".ie-por-caja")?.value) || 0;
+              const arrendadaItem = esHerramientaItemPM(item, fila) && fila.querySelector(".ie-adquisicion")?.value === "arrendada";
+              const empresaItem = arrendadaItem ? fila.querySelector(".ie-empresa-arriendo").value : "";
               const datos = {
                 cantidadRecibida: porCaja ? Math.round(cantidadFila * porCaja * 1000) / 1000 : cantidadFila,
                 cantidadPedido: cantidadFila,
@@ -2097,8 +2161,8 @@
                 fleteId,
                 fleteEmpresa,
                 facturas,
-                tipoAdquisicion,
-                empresaArriendo,
+                tipoAdquisicion: esHerramientaItemPM(item, fila) ? (arrendadaItem ? "arrendada" : "comprada") : null,
+                empresaArriendo: empresaItem,
               };
               if (existente) {
                 datos.materialId = existente.id;
@@ -2120,13 +2184,13 @@
                 };
               }
               const resultado = await registrarEntrada(datos);
-              if (tipoAdquisicion === "arrendada") {
+              if (arrendadaItem) {
                 await crearArriendo({
                   materialId: resultado.materialId,
                   materialProducto: resultado.materialProducto,
                   obra: resultado.obra,
                   cantidad: datos.cantidadRecibida,
-                  empresa: empresaArriendo,
+                  empresa: empresaItem,
                   movimientoEntradaId: resultado.movimientoId,
                 });
               }

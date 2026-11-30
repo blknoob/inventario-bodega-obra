@@ -20,8 +20,12 @@ service cloud.firestore {
       return request.auth != null ? request.auth.token.get("rol", "") : "";
     }
 
+    // Rol "bodega", o el claim extra "bodega: true" para quien suma permisos
+    // de bodega a su propio rol (p. ej. un capataz que también hace de
+    // bodega: sigue pidiendo vales con su rol de capataz).
     function bodega() {
-      return rol() == "bodega";
+      return rol() == "bodega"
+        || (request.auth != null && request.auth.token.get("bodega", false) == true);
     }
 
     function solicitante() {

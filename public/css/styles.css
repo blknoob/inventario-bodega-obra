@@ -66,6 +66,11 @@ a { color: var(--info); }
   white-space: nowrap;
 }
 .topbar .brand b { color: var(--brand); }
+.topbar .brand img { flex-shrink: 0; border-radius: 6px; }
+.topbar .brand span { overflow: hidden; text-overflow: ellipsis; }
+.titulo-marca { display: flex; align-items: center; gap: 10px; }
+.titulo-marca img { flex-shrink: 0; border-radius: 8px; }
+.titulo-marca b { color: var(--brand); }
 .topbar nav { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; }
 .topbar nav a {
   color: #cbd2d9;
@@ -330,6 +335,16 @@ details.pm-pendientes summary::before {
 }
 details.pm-pendientes[open] summary::before { transform: rotate(90deg); }
 details.pm-pendientes .table-wrap { margin-top: 8px; }
+/* Dentro del aviso amarillo: tabla en tarjeta blanca con texto normal, para
+   que las filas no se mezclen con el fondo ni con el color del aviso. */
+.alert-warn details.pm-pendientes .table-wrap { background: var(--surface); border: 1px solid #f3dfa2; border-radius: 6px; overflow: hidden; margin-bottom: 10px; }
+.alert-warn details.pm-pendientes table { table-layout: fixed; }
+.alert-warn details.pm-pendientes th:nth-child(2), .alert-warn details.pm-pendientes td:nth-child(2) { width: 90px; }
+.alert-warn details.pm-pendientes th:nth-child(3), .alert-warn details.pm-pendientes td:nth-child(3) { width: 110px; }
+.alert-warn details.pm-pendientes td { color: var(--ink); background: var(--surface); border-bottom: 1px solid var(--line); }
+.alert-warn details.pm-pendientes tbody tr:nth-child(even) td { background: #f7f8fa; }
+.alert-warn details.pm-pendientes tbody tr:last-child td { border-bottom: 0; }
+.alert-warn details.pm-pendientes td:nth-child(2) { font-weight: 600; color: var(--danger); }
 
 /* Mismo listado desplegable, pero para un bloque de la página (no una
    fila) -- p. ej. "Herramientas arrendadas por devolver". Sin el tono de
@@ -491,6 +506,8 @@ tbody tr:nth-child(even):hover td { background: #fafbfc; }
 /* ── Login ──────────────────────────────────────────────────────────────── */
 .login-shell { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
 .login-box { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 28px; width: 100%; max-width: 360px; }
+.login-marca { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; margin-bottom: 18px; }
+.login-marca b { color: var(--brand); }
 .login-box h1 { font-size: 18px; margin-bottom: 4px; }
 .login-box .sub { font-size: 13px; color: var(--ink-soft); margin-bottom: 20px; }
 .login-box .back { display: block; text-align: center; margin-top: 16px; font-size: 13px; }

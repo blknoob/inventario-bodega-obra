@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cambiar clave | Inventario</title>
+  <title>Cambiar clave | Kubo DPC</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <meta name="apple-mobile-web-app-title" content="Kubo DPC" />
+  <meta name="application-name" content="Kubo DPC" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -35,7 +38,7 @@
   </div>
 
   <script type="module">
-    import { cambiarClave, validarClaveNueva, cerrarSesion, inicioDeRol, observarPerfil } from "./js/auth.js";
+    import { cambiarClave, validarClaveNueva, cerrarSesion, inicioDe, observarPerfil } from "./js/auth.js";
 
     const params = new URLSearchParams(location.search);
     const volverParam = params.get("volver");
@@ -77,7 +80,7 @@
       btn.textContent = "Guardando…";
       try {
         await cambiarClave(clave.value);
-        location.replace(volver || inicioDeRol(perfil?.rol));
+        location.replace(volver || inicioDe(perfil));
       } catch (err) {
         mostrarError(err.message);
         btn.disabled = false;

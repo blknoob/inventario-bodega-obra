@@ -22,7 +22,7 @@ export function montarTopbar(activo = "") {
 
   header.className = "topbar";
   header.innerHTML = `
-    <a class="brand" href="index.html">Control de Inventario <b>DPC</b></a>
+    <a class="brand" href="index.html"><img src="icon.svg" alt="" width="26" height="26" /><span>Kubo <b>DPC</b></span></a>
     <div class="topbar-obra">
       <select id="selector-obra" class="selector-obra" title="Obra activa" aria-label="Obra activa">${optsObra}</select>
       <span class="sesion-actual hidden" id="sesion-actual"></span>
@@ -75,7 +75,8 @@ export function montarTopbar(activo = "") {
     // cuenta de capataz/supervisor/prevencionista también tiene sesión, pero
     // no puede editar el inventario (las reglas se lo rechazarían igual).
     // En demo el perfil es simulado (bodega por defecto, ver js/auth.js).
-    const esBodega = perfil?.rol === "bodega";
+    // (incluye a quien suma permisos de bodega a su rol, ver auth.js).
+    const esBodega = !!perfil?.esBodega;
     document.body.classList.toggle("es-bodega", esBodega);
 
     // "Sesión: Carlos Urbina" junto al selector de obra (y arriba del menú
@@ -101,7 +102,8 @@ export function montarTopbar(activo = "") {
     }
     if (esBodega || esSolicitante(perfil.rol)) {
       slot.innerHTML = `
-        <a href="vales.html" class="${activo === "vales" ? "active" : ""}" title="${esBodega ? "Vales por entregar" : "Mis vales"}">${esBodega ? "Bandeja de entrada" : "Vales"} <span class="badge badge-warn hidden" id="nav-vales-pendientes"></span></a>
+        <a href="vales.html" class="${activo === "vales" || (activo === "pedir-vale" && !esBodega) ? "active" : ""}" title="${esBodega ? "Vales por entregar" : "Mis vales"}">${esBodega ? "Bandeja de entrada" : "Vales"} <span class="badge badge-warn hidden" id="nav-vales-pendientes"></span></a>
+        ${esBodega && esSolicitante(perfil.rol) ? `<a href="vales.html?pedir" class="${activo === "pedir-vale" ? "active" : ""}" title="Mis vales">Pedir vale</a>` : ""}
         ${esBodega ? `<a href="bodega.html" class="${activo === "bodega" ? "active" : ""}">Panel bodega</a>` : ""}
         <a href="#" id="btn-logout">Salir</a>
       `;

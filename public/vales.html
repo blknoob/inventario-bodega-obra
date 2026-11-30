@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vales | Inventario de Bodega</title>
+  <title>Vales | Kubo DPC</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <meta name="apple-mobile-web-app-title" content="Kubo DPC" />
+  <meta name="application-name" content="Kubo DPC" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
@@ -122,7 +125,7 @@
   <script type="module">
     import qrcode from "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/+esm";
     import { montarTopbar, flash } from "./js/ui.js";
-    import { requerirRol, etiquetaRol, ROLES } from "./js/auth.js";
+    import { requerirRol, etiquetaRol, ROLES, esSolicitante } from "./js/auth.js";
     import { escucharMateriales } from "./js/materiales.js";
     import {
       TIPOS_VALE, ESTADOS_VALE, MAX_ITEMS_VALE, numeroValeTexto, materialesParaVale,
@@ -130,7 +133,11 @@
     } from "./js/vales.js";
     import { obraActiva, etiquetaObra, escucharConObraActiva, escucharObraActiva } from "./js/obra.js";
 
-    montarTopbar("vales");
+    // ?pedir: quien tiene permisos de bodega Y un rol que pide vales (p. ej.
+    // capataz que también hace de bodega) ve acá sus propios vales y el
+    // formulario para pedir, en vez de la bandeja de bodega.
+    const modoPedir = new URLSearchParams(location.search).has("pedir");
+    montarTopbar(modoPedir ? "pedir-vale" : "vales");
 
     const fmtNum = (n) => (Number(n) || 0).toLocaleString("es-CL", { maximumFractionDigits: 3 });
     const fmtFecha = (ts) => {
@@ -712,11 +719,11 @@
     requerirRol(Object.keys(ROLES), (p) => {
       if (perfil) return; // ya montado (no duplicar listeners)
       perfil = p;
-      esBodega = p.rol === "bodega";
+      esBodega = p.esBodega && !(modoPedir && esSolicitante(p.rol));
       const tipoVale = TIPOS_VALE[ROLES[p.rol].tipoVale];
       if (esBodega) {
         document.querySelector(".page-head h1").textContent = "Bandeja de entrada";
-        document.title = "Bandeja de entrada | Inventario de Bodega";
+        document.title = "Bandeja de entrada | Kubo DPC";
       }
       // Solo bodega lleva subtítulo; quien pide ve directo el formulario.
       const tituloSub = document.getElementById("titulo-sub");

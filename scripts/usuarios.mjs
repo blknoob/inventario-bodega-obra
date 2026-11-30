@@ -22,7 +22,7 @@
 //     crean (o la que se reinicia) en esa corrida. No queda en el repo.
 //
 // Después de cambiar el rol de alguien, esa persona lo ve al volver a entrar
-// (o a más tardar en 1 hora, cuando su sesión renueva el token).
+// (o a más tardar en 1 hora, cuando su sesión renueva el token).33
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { randomInt } from "node:crypto";
@@ -33,9 +33,11 @@ import { getFirestore } from "firebase-admin/firestore";
 const PROYECTO = "inventario-bodega-obra";
 
 // Rol: bodega | capataz | supervisor | prevencionista (ver public/js/auth.js/ROLES).
+// bodega: true -> además de su rol (con el que pide vales), tiene todos los
+// permisos de bodega (claim "bodega", ver firestore.rules/storage.rules).
 const CUENTAS = [
   { email: "bodegacclp2@dpc.com", rol: "bodega" },
-  { email: "carlosurbina@dpc.cl", nombre: "Carlos Urbina", rol: "capataz" },
+  { email: "carlosurbina@dpc.cl", nombre: "Carlos Urbina", rol: "capataz", bodega: true },
   { email: "alejandropastrian@dpc.cl", nombre: "Alejandro Pastrian", rol: "supervisor" },
   { email: "intihenriquez@dpc.cl", nombre: "Inti Henriquez", rol: "prevencionista" },
   { email: "alejandrogonzalez@dpc.cl", nombre: "Alejandro Gonzalez", rol: "supervisor" },
@@ -90,7 +92,7 @@ async function sincronizar() {
     if (!user) {
       const clave = claveTemporal();
       user = await auth.createUser({ email: cuenta.email, password: clave, displayName: cuenta.nombre, emailVerified: true });
-      await auth.setCustomUserClaims(user.uid, { rol: cuenta.rol, claveInicial: true });
+      await auth.setCustomUserClaims(user.uid, { rol: cuenta.rol, ...(cuenta.bodega ? { bodega: true } : {}), claveInicial: true });
       claves.push({ email: cuenta.email, clave });
       console.log(`+ creada   ${cuenta.email}  (${cuenta.rol})`);
       continue;
@@ -100,11 +102,14 @@ async function sincronizar() {
     }
     // Se conserva "claveInicial" si ya lo tenía (sigue pendiente de cambiarla).
     const actuales = user.customClaims || {};
-    if (actuales.rol !== cuenta.rol) {
-      await auth.setCustomUserClaims(user.uid, { ...actuales, rol: cuenta.rol });
-      console.log(`~ rol      ${cuenta.email}  ${actuales.rol || "(sin rol)"} -> ${cuenta.rol}`);
+    const quiereBodega = !!cuenta.bodega;
+    const etiqueta = (rol, bodega) => `${rol || "(sin rol)"}${bodega ? " + bodega" : ""}`;
+    if (actuales.rol !== cuenta.rol || !!actuales.bodega !== quiereBodega) {
+      const { bodega: _bodega, ...resto } = actuales;
+      await auth.setCustomUserClaims(user.uid, { ...resto, rol: cuenta.rol, ...(quiereBodega ? { bodega: true } : {}) });
+      console.log(`~ rol      ${cuenta.email}  ${etiqueta(actuales.rol, actuales.bodega)} -> ${etiqueta(cuenta.rol, quiereBodega)}`);
     } else {
-      console.log(`= sin cambios ${cuenta.email}  (${cuenta.rol})`);
+      console.log(`= sin cambios ${cuenta.email}  (${etiqueta(cuenta.rol, quiereBodega)})`);
     }
   }
   return claves;

@@ -36,6 +36,16 @@ export function etiquetaRol(rol) {
   return ROLES[rol]?.etiqueta ?? rol ?? "";
 }
 
+/**
+ * ¿La sesión tiene permisos de bodega? Con rol "bodega", o con el claim
+ * extra "bodega: true" -- este último es para alguien que además pide vales
+ * con su propio rol (p. ej. un capataz que también hace de bodega): conserva
+ * su rol para pedir y suma lo de bodega (ver scripts/usuarios.mjs).
+ */
+function tienePermisoBodega(rol, claims = {}) {
+  return rol === "bodega" || claims.bodega === true;
+}
+
 /** Capataz, supervisor o prevencionista: piden vales, no editan inventario. */
 export function esSolicitante(rol) {
   return !!ROLES[rol]?.tipoVale;
@@ -53,22 +63,26 @@ export function usuarioActual() {
 
 // En modo demo no hay sesión real: se simula un perfil para poder ver cada
 // vista. ?rol=capataz (o supervisor/prevencionista/bodega) lo cambia y queda
-// recordado, igual que ?demo.
+// recordado, igual que ?demo. ?rol=capataz-bodega simula un capataz que
+// además tiene permisos de bodega.
 function perfilDemo() {
   let rol = "bodega";
+  let extraBodega = false;
   try {
     const param = new URL(location.href).searchParams.get("rol");
-    if (ROLES[param]) localStorage.setItem("demoRol", param);
-    if (ROLES[localStorage.getItem("demoRol")]) rol = localStorage.getItem("demoRol");
+    if (ROLES[param] || param === "capataz-bodega") localStorage.setItem("demoRol", param);
+    const guardado = localStorage.getItem("demoRol");
+    if (guardado === "capataz-bodega") { rol = "capataz"; extraBodega = true; }
+    else if (ROLES[guardado]) rol = guardado;
   } catch {
     // sin localStorage: queda como bodega
   }
   const nombres = { bodega: "Bodega demo", capataz: "Carlos Urbina", supervisor: "Alejandro Pastrian", prevencionista: "Inti Henriquez" };
-  return { user: { uid: `demo-${rol}`, email: `${rol}@demo.cl` }, rol, nombre: nombres[rol], email: `${rol}@demo.cl`, debeCambiarClave: false };
+  return { user: { uid: `demo-${rol}`, email: `${rol}@demo.cl` }, rol, esBodega: tienePermisoBodega(rol, { bodega: extraBodega }), nombre: nombres[rol], email: `${rol}@demo.cl`, debeCambiarClave: false };
 }
 
 /**
- * Perfil de la sesión: { user, rol, nombre, email, debeCambiarClave }. Si el
+ * Perfil de la sesión: { user, rol, esBodega, nombre, email, debeCambiarClave }. Si el
  * token todavía no trae el claim "rol" (p. ej. una sesión abierta antes de
  * que se asignara), se fuerza a renovarlo una vez -- sin eso, bodega
  * quedaría sin permisos de escritura hasta que el token venza solo (1 h).
@@ -87,7 +101,8 @@ async function cargarPerfil(user) {
       debeCambiarClave = true;
     }
   }
-  return { user, rol, nombre: user.displayName || user.email, email: user.email, debeCambiarClave };
+  const esBodega = tienePermisoBodega(rol, token.claims);
+  return { user, rol, esBodega, nombre: user.displayName || user.email, email: user.email, debeCambiarClave };
 }
 
 // Un solo cargarPerfil por usuario aunque varias partes de la página
@@ -131,13 +146,14 @@ export async function cerrarSesion() {
   await signOut(auth);
 }
 
-/** Página a la que va cada rol al iniciar sesión (si no pidió volver a otra). */
-export function inicioDeRol(rol) {
-  return rol === "bodega" ? "bodega.html" : "vales.html";
+/** Página a la que va cada perfil al iniciar sesión (si no pidió volver a otra). */
+export function inicioDe(perfil) {
+  return perfil?.esBodega ? "bodega.html" : "vales.html";
 }
 
 /**
- * Protege una página que requiere sesión con uno de `roles`.
+ * Protege una página que requiere sesión con uno de `roles` ("bodega" lo
+ * cumple también quien tiene permisos de bodega sumados a su rol).
  * - Sin sesión: redirige a login.html (y vuelve acá después).
  * - Con clave temporal: redirige a cambiar-clave.html.
  * - Con otro rol: lo manda a su propia página de inicio.
@@ -154,8 +170,8 @@ export function requerirRol(roles, onListo) {
       location.replace(`cambiar-clave.html?volver=${destino}`);
       return;
     }
-    if (!roles.includes(perfil.rol)) {
-      location.replace(perfil.rol ? inicioDeRol(perfil.rol) : "index.html");
+    if (!roles.includes(perfil.rol) && !(perfil.esBodega && roles.includes("bodega"))) {
+      location.replace(perfil.rol ? inicioDe(perfil) : "index.html");
       return;
     }
     onListo?.(perfil);

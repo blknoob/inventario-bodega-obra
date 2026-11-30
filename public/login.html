@@ -3,12 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ingreso | Inventario</title>
+  <title>Ingreso | Kubo DPC</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <meta name="apple-mobile-web-app-title" content="Kubo DPC" />
+  <meta name="application-name" content="Kubo DPC" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
   <div class="login-shell">
     <div class="login-box">
+      <div class="login-marca"><img src="icon.svg" alt="" width="36" height="36" /> <span>Kubo <b>DPC</b></span></div>
       <h1>Ingreso</h1>
       <p class="sub">Bodega, capataz, supervisor y prevencionista. Para solo consultar el inventario no hace falta cuenta.</p>
 
@@ -36,7 +40,7 @@
   </div>
 
   <script type="module">
-    import { iniciarSesion, observarPerfil, cerrarSesion, inicioDeRol } from "./js/auth.js";
+    import { iniciarSesion, observarPerfil, cerrarSesion, inicioDe } from "./js/auth.js";
 
     const params = new URLSearchParams(location.search);
     // Solo se vuelve a una página propia del sitio (nada de "//otro-sitio").
@@ -53,7 +57,7 @@
         cerrarSesion();
         return false;
       }
-      const destino = volver || inicioDeRol(perfil.rol);
+      const destino = volver || inicioDe(perfil);
       location.replace(perfil.debeCambiarClave ? `cambiar-clave.html?volver=${encodeURIComponent(destino)}` : destino);
       return true;
     }

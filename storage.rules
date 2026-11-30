@@ -12,7 +12,9 @@ service firebase.storage {
   match /b/{bucket}/o {
 
     function bodega() {
-      return request.auth != null && request.auth.token.get("rol", "") == "bodega";
+      // Igual que en firestore.rules: rol "bodega" o el claim extra "bodega".
+      return request.auth != null
+        && (request.auth.token.get("rol", "") == "bodega" || request.auth.token.get("bodega", false) == true);
     }
 
     function tamanoOk() {
