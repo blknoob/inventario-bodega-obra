@@ -98,7 +98,8 @@
   </dialog>
 
   <script type="module">
-    import { montarTopbar, flash } from "./js/ui.js";
+    import { montarTopbar, flash, ubicarDesplegable } from "./js/ui.js";
+    import { escucharIngresos, facturasDe, ocDe } from "./js/materiales.js";
     import {
       escucharPedidos, escucharOrdenes, crearPedido, eliminarPedido,
       leerItemsDeExcel, itemsSinLlegar, cantidadRecibidaDe, DIAS_ALERTA_SIN_LLEGAR,
@@ -122,6 +123,8 @@
     // correctas igual.
     let pedidos = [];
     let ordenes = [];
+    let ingresos = []; // entradas de la obra activa (para el detalle de lo que llegó)
+    let detalleAbierto = null; // "pedidoId|itemId" del desplegable abierto
     const alertaAbiertos = new Set();
     const lista = document.getElementById("lista-pedidos");
     const buscar = document.getElementById("buscar");
@@ -150,6 +153,71 @@
         ? `<span class="badge badge-warn">Sin llegar</span>`
         : `<span class="badge badge-muted">Incompleto: ${fmtNum(recibido)}/${fmtNum(pedida)}</span>`;
     }
+
+    // ── Detalle de lo que llegó de un ítem del PM ───────────────────────
+    // Solo para ítems que ya recibieron algo (completos o incompletos): los
+    // ingresos enlazados a ese ítem (pmItemId), con fecha, cantidad, OC,
+    // proveedor, quién recibió, observación y fotos de la guía.
+    function celdaDetalle(p, it) {
+      const recibido = cantidadRecibidaDe(ordenes, p.id, it.id);
+      if (recibido <= 0) return `<td></td>`;
+      const clave = `${p.id}|${it.id}`;
+      const suyos = ingresos.filter((m) => m.pmItemId === it.id);
+      const fila = (etiqueta, valor) => valor ? `
+        <div class="detalle-fila"><span class="muted text-sm">${esc(etiqueta)}</span><span class="text-sm">${valor}</span></div>` : "";
+      const bloques = suyos.map((m) => {
+        const fotos = facturasDe(m);
+        return `
+        <div class="detalle-lista" style="margin-top:10px; padding-top:8px; border-top:2px solid var(--line);">
+          ${fila("Fecha", esc(fmtFecha(m.fecha)))}
+          ${fila("Cantidad", m.unidadesPorCaja
+            ? `${fmtNum(m.cajas)} caja${Number(m.cajas) === 1 ? "" : "s"} × ${fmtNum(m.unidadesPorCaja)} = ${fmtNum(m.cantidad)}`
+            : fmtNum(m.cantidad))}
+          ${fila("Llegó como", m.materialProducto && norm(m.materialProducto) !== norm(it.glosa) ? esc(m.materialProducto) : "")}
+          ${fila("Orden de compra", ocDe(m) ? esc(ocDe(m)) : `<span class="muted">Sin OC</span>`)}
+          ${fila("Proveedor", esc(m.proveedor))}
+          ${fila("Recibió", esc(m.responsable))}
+          ${fila("Observación", esc(m.observacionRecepcion))}
+          ${fila("Guía / factura", fotos.map((f, i) =>
+            `<a href="${esc(f.url)}" target="_blank" rel="noopener">📎 ${fotos.length > 1 ? `Foto ${i + 1}` : "Ver"}</a>`).join(" "))}
+        </div>`;
+      }).join("");
+      return `
+        <td class="text-sm nowrap detalle-celda">
+          <button type="button" class="btn btn-ghost btn-xs" data-toggle-detalle="${clave}">Detalle</button>
+          <div class="detalle-panel hidden" data-panel-detalle="${clave}" style="width:320px;">
+            <p class="text-sm" style="margin:0;"><strong>${esc(it.glosa)}</strong></p>
+            <p class="text-sm muted" style="margin:4px 0 0;">Recibido ${fmtNum(recibido)} de ${fmtNum(it.cantidad)} ${esc(it.unidad)}</p>
+            ${bloques || `<p class="text-sm muted" style="margin-top:10px;">No se encontró el detalle del ingreso.</p>`}
+          </div>
+        </td>`;
+    }
+
+    function cerrarDetalles() {
+      lista.querySelectorAll(".detalle-panel").forEach((d) => d.classList.add("hidden"));
+    }
+    function abrirDetalle(clave) {
+      const panel = [...lista.querySelectorAll(".detalle-panel")].find((d) => d.dataset.panelDetalle === clave);
+      const boton = [...lista.querySelectorAll("[data-toggle-detalle]")].find((b) => b.dataset.toggleDetalle === clave);
+      if (!panel || !boton) { detalleAbierto = null; return; }
+      panel.classList.remove("hidden");
+      ubicarDesplegable(panel, boton);
+    }
+    lista.addEventListener("click", (e) => {
+      const clave = e.target.getAttribute?.("data-toggle-detalle");
+      if (!clave) return;
+      const yaAbierto = detalleAbierto === clave;
+      cerrarDetalles();
+      detalleAbierto = yaAbierto ? null : clave;
+      if (detalleAbierto) abrirDetalle(detalleAbierto);
+    });
+    document.addEventListener("click", (e) => {
+      if (detalleAbierto && !e.target.closest(".detalle-celda")) { cerrarDetalles(); detalleAbierto = null; }
+    });
+    // Flota sobre la página: al hacer scroll se reacomoda junto a su botón.
+    const reubicarDetalle = () => { if (detalleAbierto) abrirDetalle(detalleAbierto); };
+    window.addEventListener("scroll", reubicarDetalle, { passive: true });
+    window.addEventListener("resize", reubicarDetalle);
 
     function render() {
       const q = norm(buscar.value.trim());
@@ -217,12 +285,35 @@
         // Al buscar, los materiales que coinciden se muestran a la vista
         // (también los que ya llegaron), con la parte buscada resaltada.
         const coincidencias = q ? (p.items || []).filter((it) => coincide(it.glosa, q)) : [];
+        // Los que ya llegaron completos, aparte (cerrado), con su detalle.
+        const itemsLlegados = (p.items || []).filter((it) => !itemsPendientes.includes(it));
+        const bloqueLlegados = itemsLlegados.length ? `
+          <details class="pm-pendientes" style="margin-top:8px;">
+            <summary>${itemsLlegados.length} ítem${itemsLlegados.length === 1 ? " ya llegó" : "s ya llegaron"}</summary>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Línea</th><th>Glosa</th><th>Centro de gestión</th><th>Centro de costo</th><th class="text-right">Cantidad</th><th>Estado</th><th></th></tr></thead>
+                <tbody>
+                  ${itemsLlegados.map((it) => `
+                  <tr>
+                    <td class="muted">${esc(it.linea) || "—"}</td>
+                    <td>${esc(it.glosa)}</td>
+                    <td>${esc(it.centroGestion) || "<span class='muted'>—</span>"}</td>
+                    <td>${esc(it.centroCosto) || "<span class='muted'>—</span>"}</td>
+                    <td class="text-right nowrap">${fmtNum(it.cantidad)} ${esc(it.unidad)}</td>
+                    <td><span class="badge badge-ok">Llegó</span></td>
+                    ${celdaDetalle(p, it)}
+                  </tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </details>` : "";
         const bloqueCoincidencias = coincidencias.length ? `
           <details class="pm-pendientes" open>
             <summary>${coincidencias.length} material${coincidencias.length === 1 ? "" : "es"} coincide${coincidencias.length === 1 ? "" : "n"} con la búsqueda</summary>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Línea</th><th>Glosa</th><th>Centro de gestión</th><th>Centro de costo</th><th class="text-right">Cantidad</th><th>Estado</th></tr></thead>
+                <thead><tr><th>Línea</th><th>Glosa</th><th>Centro de gestión</th><th>Centro de costo</th><th class="text-right">Cantidad</th><th>Estado</th><th></th></tr></thead>
                 <tbody>
                   ${coincidencias.map((it) => `
                   <tr>
@@ -232,6 +323,7 @@
                     <td>${esc(it.centroCosto) || "<span class='muted'>—</span>"}</td>
                     <td class="text-right nowrap">${fmtNum(it.cantidad)} ${esc(it.unidad)}</td>
                     <td>${estadoItem(p, it)}</td>
+                    ${celdaDetalle(p, it)}
                   </tr>`).join("")}
                 </tbody>
               </table>
@@ -258,7 +350,7 @@
             <summary>${itemsPendientes.length} ítem${itemsPendientes.length === 1 ? "" : "s"} pendiente${itemsPendientes.length === 1 ? "" : "s"} por llegar</summary>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Línea</th><th>Glosa</th><th>Centro de gestión</th><th>Centro de costo</th><th class="text-right">Cantidad</th><th>Estado</th></tr></thead>
+                <thead><tr><th>Línea</th><th>Glosa</th><th>Centro de gestión</th><th>Centro de costo</th><th class="text-right">Cantidad</th><th>Estado</th><th></th></tr></thead>
                 <tbody>
                   ${itemsPendientes.map((it) => {
                     const recibido = cantidadRecibidaDe(ordenes, p.id, it.id);
@@ -274,6 +366,7 @@
                       <td>${esc(it.centroCosto) || "<span class='muted'>—</span>"}</td>
                       <td class="text-right nowrap">${fmtNum(it.cantidad)} ${esc(it.unidad)}</td>
                       <td>${estado}</td>
+                      ${celdaDetalle(p, it)}
                     </tr>`;
                   }).join("")}
                 </tbody>
@@ -281,8 +374,11 @@
             </div>
           </details>
           ` : `<p class="text-sm"><span class="badge badge-ok">Completo</span> Todo lo pedido en este PM ya llegó a bodega.</p>`)}
+          ${bloqueCoincidencias ? "" : bloqueLlegados}
         </div>`;
       }).join("");
+      // El refresco en tiempo real redibuja todo: se reabre el que estaba abierto.
+      if (detalleAbierto) abrirDetalle(detalleAbierto);
     }
 
     buscar.addEventListener("input", render);
@@ -296,6 +392,7 @@
       (items) => { ordenes = items; render(); },
       () => {},
     );
+    escucharConObraActiva(escucharIngresos, (items) => { ingresos = items; render(); }, () => {});
 
     // ── Modales: apertura/cierre comunes ────────────────────────────────
     document.querySelectorAll("dialog [data-close]").forEach((b) =>

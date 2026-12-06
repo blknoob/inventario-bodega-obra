@@ -632,6 +632,26 @@ export function escucharMovimientos(obra, onCambio, onError, { max = 300 } = {})
 }
 
 /**
+ * Escucha en tiempo real TODOS los ingresos (entradas) de una obra, más
+ * recientes primero -- para el detalle de lo que llegó de cada ítem de PM
+ * en Seguimiento de PMs. Sin límite (a diferencia de escucharMovimientos)
+ * para que no falten ingresos antiguos, y ordenado acá para no necesitar
+ * un índice compuesto.
+ */
+export function escucharIngresos(obra, onCambio, onError) {
+  const ordenar = (items) => items.sort((a, b) => (b.fecha?.toDate?.() || 0) - (a.fecha?.toDate?.() || 0));
+  if (MODO_DEMO) {
+    onCambio(ordenar(MOVIMIENTOS_DEMO.filter((m) => m.obra === obra && m.tipo === "entrada")));
+    return () => {};
+  }
+  return onSnapshot(
+    query(movimientosRef, where("obra", "==", obra), where("tipo", "==", "entrada")),
+    (snap) => onCambio(ordenar(snap.docs.map((d) => ({ id: d.id, ...d.data() })))),
+    onError,
+  );
+}
+
+/**
  * Escucha en tiempo real TODOS los movimientos de un producto (para su
  * ficha de detalle), más recientes primero. Se ordena acá y no en la
  * consulta para no necesitar un índice compuesto materialId+fecha.
