@@ -103,9 +103,50 @@
     </form>
   </dialog>
 
+  <!-- ── Modal: asociar a un PM un ingreso que se registró sin él ──────── -->
+  <dialog id="dlg-pm" style="margin:auto;">
+    <div class="modal-head">
+      <h3>Asociar a Pedido de Materiales</h3>
+      <button type="button" class="modal-close" data-close>&times;</button>
+    </div>
+    <form id="form-pm">
+      <div id="err-pm" class="alert alert-error hidden"></div>
+      <p class="text-sm muted" id="pm-resumen" style="margin-top:-6px; margin-bottom:12px;"></p>
+      <div class="field">
+        <label for="pm-pedido">Pedido de Materiales (PM)</label>
+        <select id="pm-pedido"></select>
+      </div>
+      <div class="field">
+        <label for="pm-item">Línea del PM a la que corresponde</label>
+        <select id="pm-item"></select>
+        <p class="text-sm muted" id="pm-sugerencia" style="margin-top:6px;"></p>
+      </div>
+      <div class="field">
+        <label for="pm-oc">N.º de orden de compra <span class="muted">(vacío = sin OC)</span></label>
+        <input type="text" id="pm-oc" maxlength="40" autocomplete="off" list="pm-oc-lista" />
+        <datalist id="pm-oc-lista"></datalist>
+        <p class="text-sm muted" id="pm-oc-aviso" style="margin-top:6px;"></p>
+      </div>
+      <div class="field hidden" id="pm-cajas-bloque">
+        <label for="pm-por-caja">El PM lo pidió en cajas: ¿cuántas unidades trae cada caja? <span class="muted">(opcional)</span></label>
+        <input type="number" id="pm-por-caja" min="1" step="any" placeholder="Ej: 12" />
+      </div>
+      <p class="text-sm" id="pm-efecto" style="margin:4px 0 10px;"></p>
+      <label class="text-sm" style="display:flex; align-items:center; gap:6px; margin-bottom:10px;">
+        <input type="checkbox" id="pm-renombrar" style="width:auto;" />
+        <span id="pm-renombrar-texto">Cambiar el nombre del producto al del PM</span>
+      </label>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn btn-primary" id="btn-guardar-pm">Asociar</button>
+      </div>
+    </form>
+  </dialog>
+
   <script type="module">
     import { montarTopbar, ubicarDesplegable, flash } from "./js/ui.js";
-    import { CATEGORIAS, etiquetaCategoria, escucharMovimientos, facturasDe, ocDe, corregirOrdenCompra } from "./js/materiales.js";
+    import { CATEGORIAS, etiquetaCategoria, escucharMovimientos, facturasDe, ocDe, corregirOrdenCompra, asociarIngresoAPm } from "./js/materiales.js";
+    import { escucharPedidos, escucharOrdenes, cantidadRecibidaDe } from "./js/compras.js";
     import { escucharConObraActiva } from "./js/obra.js";
 
     montarTopbar("historial");
@@ -189,6 +230,16 @@
           (ocDe(m) ? esc(ocDe(m)) : `<span class="badge badge-warn">Sin OC</span>`) +
           ` <button type="button" class="btn btn-ghost btn-xs only-bodega" data-editar-oc="${m.id}">${ocDe(m) ? "Editar" : "Agregar"}</button>`]);
         if (m.ocCorregidaPor) partes.push(["OC corregida por", `${esc(m.ocCorregidaPor)} <span class="muted">${fmtFecha(m.ocCorregidaEn)}</span>`]);
+        // Un traslado entre obras no viene de un PM: no se ofrece.
+        if (!m.trasladoMovimientoId) {
+          if (m.pmItemId) {
+            partes.push(["Pedido de Materiales", esc(textoPmDe(m))]);
+            if (m.pmAsociadoPor) partes.push(["Asociado a PM por", `${esc(m.pmAsociadoPor)} <span class="muted">${fmtFecha(m.pmAsociadoEn)}</span>`]);
+          } else {
+            partes.push(["Pedido de Materiales",
+              `<span class="badge badge-warn">Sin PM</span> <button type="button" class="btn btn-ghost btn-xs only-bodega" data-asociar-pm="${m.id}">Asociar a PM</button>`]);
+          }
+        }
         if (m.unidadesPorCaja) partes.push(["Llegó en", `${fmtNum(m.cajas)} caja${m.cajas === 1 ? "" : "s"} × ${fmtNum(m.unidadesPorCaja)}`]);
         if (m.proveedor) partes.push(["Proveedor", esc(m.proveedor)]);
         if (m.motivo) partes.push(["Motivo", esc(m.motivo)]);
@@ -421,6 +472,176 @@
         btn.disabled = false; btn.textContent = "Guardar";
       }
     });
+
+    // ── Asociar a un PM un ingreso que se registró sin él (solo bodega) ───
+    // Pasa cuando el material llega antes de que el PM se cargue en la app,
+    // o cuando se ingresó a mano sin elegirlo del PM. Ver asociarIngresoAPm.
+    let pedidos = [];   // PM de la obra activa
+    let ordenes = [];   // todas las órdenes de compra
+    const dlgPm = document.getElementById("dlg-pm");
+    const formPm = document.getElementById("form-pm");
+    const errPm = document.getElementById("err-pm");
+    const pmPedido = document.getElementById("pm-pedido");
+    const pmItem = document.getElementById("pm-item");
+    const pmOc = document.getElementById("pm-oc");
+    const pmPorCaja = document.getElementById("pm-por-caja");
+    const pmRenombrar = document.getElementById("pm-renombrar");
+    let pmMovimiento = null;
+    let enviandoPm = false;
+    dlgPm.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => { if (!enviandoPm) dlgPm.close(); }));
+    dlgPm.addEventListener("cancel", (e) => { if (enviandoPm) e.preventDefault(); });
+
+    const normOc = (v) => String(v || "").trim().toLowerCase();
+    const esUnidadCaja = (u) => /^\s*(caj|cj|box)/i.test(u || "");
+
+    function textoPmDe(m) {
+      for (const p of pedidos) {
+        const it = (p.items || []).find((x) => x.id === m.pmItemId);
+        if (it) return `${p.numero || "(sin folio)"} — línea ${it.linea || "?"}: ${it.glosa}`;
+      }
+      return "Asociado";
+    }
+
+    // Parecido entre el nombre con que se ingresó (el de la guía) y la glosa
+    // del PM: palabras en común, contando como iguales las que comparten
+    // la raíz ("archivador" / "archivadores", "color" / "colores").
+    const palabras = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+      .split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+    function parecido(a, b) {
+      const pa = palabras(a), pb = palabras(b);
+      if (!pa.length || !pb.length) return 0;
+      const misma = (x, y) => {
+        let i = 0;
+        while (i < x.length && i < y.length && x[i] === y[i]) i++;
+        return i >= 4 ? i >= 0.7 * Math.min(x.length, y.length) : x === y;
+      };
+      return pb.filter((y) => pa.some((x) => misma(x, y))).length / pb.length;
+    }
+
+    function cantidadParaPm(m, item) {
+      const porCaja = Number(pmPorCaja.value) || 0;
+      if (porCaja && esUnidadCaja(item?.unidad) && !m.unidadesPorCaja) return Math.round((Number(m.cantidad) || 0) / porCaja * 1000) / 1000;
+      return Number(m.unidadesPorCaja ? m.cajas : m.cantidad) || 0;
+    }
+
+    function llenarItems(pedidoId, itemElegido = "") {
+      const p = pedidos.find((x) => x.id === pedidoId);
+      pmItem.innerHTML = (p?.items || []).map((it) => {
+        const recibido = cantidadRecibidaDe(ordenes, p.id, it.id);
+        const pedida = Number(it.cantidad) || 0;
+        const estado = recibido >= pedida ? " (ya llegó)" : recibido > 0 ? ` (llegó ${fmtNum(recibido)})` : "";
+        return `<option value="${it.id}" ${it.id === itemElegido ? "selected" : ""}>L${esc(it.linea || "?")} · ${esc(it.glosa)} — ${fmtNum(pedida)} ${esc(it.unidad || "")}${estado}</option>`;
+      }).join("");
+      document.getElementById("pm-oc-lista").innerHTML = ordenes
+        .filter((o) => o.pmId === pedidoId && String(o.numero || "").trim())
+        .map((o) => `<option value="${esc(String(o.numero).trim())}"></option>`).join("");
+      actualizarVistaPm();
+    }
+
+    function actualizarVistaPm() {
+      const m = pmMovimiento;
+      const p = pedidos.find((x) => x.id === pmPedido.value);
+      const item = p?.items?.find((x) => x.id === pmItem.value);
+      if (!m || !p || !item) return;
+      const enCajas = esUnidadCaja(item.unidad) && !m.unidadesPorCaja;
+      document.getElementById("pm-cajas-bloque").classList.toggle("hidden", !enCajas);
+      const suma = cantidadParaPm(m, item);
+      const antes = cantidadRecibidaDe(ordenes, p.id, item.id);
+      const pedida = Number(item.cantidad) || 0;
+      const despues = Math.round((antes + suma) * 1000) / 1000;
+      document.getElementById("pm-efecto").innerHTML =
+        `En el PM, recibido de esta línea: <b>${fmtNum(antes)} → ${fmtNum(despues)}</b> de ${fmtNum(pedida)} ${esc(item.unidad || "")}` +
+        (enCajas && !Number(pmPorCaja.value) ? ` <span class="muted">(se cuentan ${fmtNum(m.cantidad)} ${esc(item.unidad || "")}: si llegó en cajas, indica cuántas unidades trae cada una)</span>` : "") +
+        (despues > pedida ? ` <span class="badge badge-warn">Más de lo pedido</span>` : "");
+      const numero = pmOc.value.trim();
+      const existe = ordenes.some((o) => o.pmId === p.id && normOc(o.numero) === normOc(numero));
+      document.getElementById("pm-oc-aviso").textContent = existe
+        ? (numero ? `Se suma a la OC ${numero} de este PM.` : "Se suma a la orden sin número de este PM.")
+        : (numero ? `Este PM no tiene la OC ${numero}: se crea.` : "Se crea la orden sin número de este PM.");
+      document.getElementById("pm-renombrar-texto").textContent =
+        `Cambiar el nombre del producto «${m.materialProducto}» a «${item.glosa}»`;
+      const mismoNombre = normOc(m.materialProducto) === normOc(item.glosa);
+      pmRenombrar.closest("label").classList.toggle("hidden", mismoNombre);
+      if (mismoNombre) pmRenombrar.checked = false;
+      const parecidoItem = parecido(m.materialProducto, item.glosa);
+      document.getElementById("pm-sugerencia").textContent = parecidoItem === 0
+        ? "⚠ El nombre no se parece a esta línea: revisa que sea la correcta."
+        : "";
+    }
+
+    tbody.addEventListener("click", (e) => {
+      const id = e.target.getAttribute?.("data-asociar-pm");
+      if (!id) return;
+      const m = movimientos.find((x) => x.id === id);
+      if (!m) return;
+      cerrarPaneles(null);
+      if (!pedidos.length) { flash("No hay Pedidos de Materiales cargados en esta obra.", "error"); return; }
+      pmMovimiento = m;
+      document.getElementById("pm-resumen").textContent =
+        `${m.materialProducto} — ${fmtNum(m.cantidad)} ingresado${Number(m.cantidad) === 1 ? "" : "s"} el ${fmtFecha(m.fecha)}${ocDe(m) ? ` · OC ${ocDe(m)}` : ""}`;
+
+      // Sugerencia: la línea pendiente más parecida por nombre (si la OC
+      // del ingreso ya existe en un PM, ese PM pesa a favor).
+      let mejor = { score: -1, pedido: pedidos[0], item: pedidos[0].items?.[0] };
+      for (const p of pedidos) {
+        const ocCoincide = ocDe(m) && ordenes.some((o) => o.pmId === p.id && normOc(o.numero) === normOc(ocDe(m)));
+        for (const it of p.items || []) {
+          const pendiente = cantidadRecibidaDe(ordenes, p.id, it.id) < (Number(it.cantidad) || 0);
+          const score = parecido(m.materialProducto, it.glosa) + (ocCoincide ? 0.3 : 0) + (pendiente ? 0.2 : 0);
+          if (score > mejor.score) mejor = { score, pedido: p, item: it };
+        }
+      }
+      pmPedido.innerHTML = pedidos.map((p) => {
+        const faltan = (p.items || []).filter((it) => cantidadRecibidaDe(ordenes, p.id, it.id) < (Number(it.cantidad) || 0)).length;
+        return `<option value="${p.id}" ${p.id === mejor.pedido.id ? "selected" : ""}>${esc(p.numero || "(sin folio)")} — ${faltan} línea${faltan === 1 ? "" : "s"} sin llegar completa${faltan === 1 ? "" : "s"}</option>`;
+      }).join("");
+      pmOc.value = ocDe(m);
+      pmPorCaja.value = "";
+      pmRenombrar.checked = false;
+      errPm.classList.add("hidden");
+      llenarItems(mejor.pedido.id, mejor.item?.id);
+      dlgPm.showModal();
+    });
+    pmPedido.addEventListener("change", () => llenarItems(pmPedido.value));
+    pmItem.addEventListener("change", actualizarVistaPm);
+    pmOc.addEventListener("input", actualizarVistaPm);
+    pmPorCaja.addEventListener("input", actualizarVistaPm);
+
+    formPm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!pmMovimiento || enviandoPm) return;
+      const m = pmMovimiento; // fijo: no releer la variable después de un await
+      const btn = document.getElementById("btn-guardar-pm");
+      enviandoPm = true;
+      btn.disabled = true; btn.textContent = "Guardando…";
+      errPm.classList.add("hidden");
+      try {
+        const p = pedidos.find((x) => x.id === pmPedido.value);
+        const item = p?.items?.find((x) => x.id === pmItem.value);
+        if (!p || !item) throw new Error("Elige el PM y la línea.");
+        const enCajas = esUnidadCaja(item.unidad) && !m.unidadesPorCaja;
+        await asociarIngresoAPm({
+          movimientoId: m.id,
+          pedidoId: p.id,
+          pmItemId: item.id,
+          numeroOc: pmOc.value,
+          unidadesPorCaja: enCajas ? pmPorCaja.value : null,
+          renombrar: pmRenombrar.checked,
+        });
+        enviandoPm = false;
+        dlgPm.close();
+        flash(`«${m.materialProducto}» quedó asociado a ${p.numero || "el PM"}, línea ${item.linea || "?"}.`);
+      } catch (err) {
+        errPm.textContent = err.message;
+        errPm.classList.remove("hidden");
+      } finally {
+        enviandoPm = false;
+        btn.disabled = false; btn.textContent = "Asociar";
+      }
+    });
+
+    escucharConObraActiva(escucharPedidos, (items) => { pedidos = items; render(); }, () => {});
+    escucharOrdenes((items) => { ordenes = items; render(); }, () => {});
 
     escucharConObraActiva(
       escucharMovimientos,

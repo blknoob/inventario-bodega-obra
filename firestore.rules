@@ -52,7 +52,8 @@ service cloud.firestore {
       //    sin ellas (ver guias.html) -- solo el campo "facturas";
       //  - corregir el N.º de orden de compra de un ingreso (y, si viene de
       //    un PM, a qué orden de ese PM pertenece) -- ver historial.html /
-      //    corregirOrdenCompra --, dejando anotado quién y cuándo.
+      //    corregirOrdenCompra --, dejando anotado quién y cuándo;
+      //  - asociar a un PM un ingreso que se registró sin él (una vez).
       allow create: if bodega();
       allow update: if bodega() && (
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["facturas"])
@@ -61,6 +62,16 @@ service cloud.firestore {
                  .hasOnly(["ordenCompraNumero", "documento", "ordenCompraId", "ocCorregidaPor", "ocCorregidaEn"])
             && request.resource.data.ocCorregidaPor == request.auth.token.email
             && request.resource.data.ocCorregidaEn == request.time)
+        // Asociar a un ítem de PM un ingreso que se registró sin él (ver
+        // historial.html / asociarIngresoAPm). Una sola vez por ingreso.
+        || (resource.data.tipo == "entrada"
+            && resource.data.get("pmItemId", null) == null
+            && request.resource.data.pmItemId is string
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(["ordenCompraId", "ordenCompraNumero", "documento", "pmItemId", "cajas",
+                           "unidadesPorCaja", "materialProducto", "pmAsociadoPor", "pmAsociadoEn"])
+            && request.resource.data.pmAsociadoPor == request.auth.token.email
+            && request.resource.data.pmAsociadoEn == request.time)
       );
       allow delete: if false;
     }

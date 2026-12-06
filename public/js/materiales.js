@@ -139,6 +139,102 @@ export function ocDe(movimiento) {
 }
 
 /**
+ * Asocia a un ítem de un Pedido de Materiales un ingreso que se registró sin
+ * él (p. ej. llegó antes de que el PM se cargara en la app, o se ingresó a
+ * mano). En una transacción:
+ *  - suma lo recibido a ese ítem dentro de la orden de compra `numeroOc` del
+ *    PM (la crea si ese PM no tiene una orden con ese número; vacío = la
+ *    orden "sin número" del PM, igual que al recibir sin OC);
+ *  - enlaza el ingreso con esa orden y ese ítem, dejando anotado quién y
+ *    cuándo;
+ *  - con `unidadesPorCaja` (el PM lo pidió en cajas y se ingresó en
+ *    unidades), al PM se le suman cantidad / unidadesPorCaja cajas;
+ *  - con `renombrar`, el producto pasa a llamarse como el ítem del PM.
+ * No toca el stock.
+ */
+export async function asociarIngresoAPm({ movimientoId, pedidoId, pmItemId, numeroOc, unidadesPorCaja, renombrar }) {
+  if (MODO_DEMO) bloquearEnDemo();
+  const email = usuarioActual()?.email ?? null;
+  const numero = String(numeroOc || "").trim();
+  const norm = (v) => String(v || "").trim().toLowerCase();
+  const redondear = (n) => Math.round(n * 1000) / 1000;
+  const porCaja = Number(unidadesPorCaja) > 0 ? Number(unidadesPorCaja) : null;
+
+  // Fuera de la transacción (ahí no se puede consultar): la orden de ese PM
+  // con ese número, si ya existe.
+  const ordenesSnap = await getDocs(query(collection(db, "ordenes_compra"), where("pmId", "==", pedidoId)));
+  const hallada = ordenesSnap.docs.find((d) => norm(d.data().numero) === norm(numero));
+  const ordenRef = hallada ? hallada.ref : doc(collection(db, "ordenes_compra"));
+
+  return runTransaction(db, async (tx) => {
+    const movRef = doc(db, "movimientos_materiales", movimientoId);
+    const pedidoRef = doc(db, "pedidos_materiales", pedidoId);
+    const [movSnap, pedidoSnap, ordenSnap] = await Promise.all([
+      tx.get(movRef), tx.get(pedidoRef), hallada ? tx.get(ordenRef) : Promise.resolve(null),
+    ]);
+    if (!movSnap.exists()) throw new Error("El ingreso ya no existe.");
+    if (!pedidoSnap.exists()) throw new Error("El Pedido de Materiales ya no existe.");
+    const mov = movSnap.data();
+    const pedido = pedidoSnap.data();
+    if (mov.tipo !== "entrada") throw new Error("Solo se puede asociar un ingreso.");
+    if (mov.pmItemId) throw new Error("Este ingreso ya está asociado a un PM.");
+    if (mov.trasladoMovimientoId) throw new Error("Un traslado entre obras no viene de un PM.");
+    const obraDe = (o) => o || OBRAS[0].valor;
+    if (obraDe(mov.obra) !== obraDe(pedido.obra)) {
+      throw new Error(`El PM es de ${etiquetaObra(obraDe(pedido.obra))} y el ingreso de ${etiquetaObra(obraDe(mov.obra))}.`);
+    }
+    const item = (pedido.items || []).find((it) => it.id === pmItemId);
+    if (!item) throw new Error("Ese ítem ya no está en el PM.");
+
+    const matRef = doc(db, "materiales", mov.materialId);
+    const matSnap = await tx.get(matRef);
+
+    // En la orden lo recibido va en la unidad del PM (cajas, si es en cajas).
+    const cant = porCaja
+      ? redondear((Number(mov.cantidad) || 0) / porCaja)
+      : (Number(mov.unidadesPorCaja ? mov.cajas : mov.cantidad) || 0);
+    if (!(cant > 0)) throw new Error("La cantidad del ingreso no es válida.");
+
+    const orden = ordenSnap?.exists() ? ordenSnap.data() : null;
+    const itemsCubiertos = [...(orden?.itemsCubiertos || [])];
+    const i = itemsCubiertos.findIndex((it) => it.pmItemId === pmItemId);
+    if (i >= 0) {
+      itemsCubiertos[i] = { ...itemsCubiertos[i], recibido: redondear((Number(itemsCubiertos[i].recibido) || 0) + cant) };
+    } else {
+      itemsCubiertos.push({ pmItemId, glosa: item.glosa, cantidad: Number(item.cantidad) || 0, recibido: cant });
+    }
+    if (orden) {
+      tx.update(ordenRef, { itemsCubiertos });
+    } else {
+      tx.set(ordenRef, {
+        pmId: pedidoId, numero, proveedor: mov.proveedor || "", itemsCubiertos, archivo: null,
+        recibida: false, recibidaEn: null, creadoPor: email, creadoEn: serverTimestamp(),
+      });
+    }
+
+    tx.update(movRef, {
+      ordenCompraId: ordenRef.id,
+      // Con una orden ya existente se usa su número tal cual está escrito ahí.
+      ordenCompraNumero: orden ? String(orden.numero || "").trim() : numero,
+      documento: "",
+      pmItemId,
+      ...(porCaja ? { cajas: cant, unidadesPorCaja: porCaja } : {}),
+      ...(renombrar ? { materialProducto: item.glosa } : {}),
+      pmAsociadoPor: email,
+      pmAsociadoEn: serverTimestamp(),
+    });
+    if (matSnap.exists() && (renombrar || porCaja)) {
+      tx.update(matRef, {
+        ...(renombrar ? { producto: item.glosa } : {}),
+        ...(porCaja ? { unidadesPorCaja: porCaja } : {}),
+        actualizadoEn: serverTimestamp(),
+      });
+    }
+    return { recibidoAhora: cant };
+  });
+}
+
+/**
  * Corrige (o agrega) el N.º de orden de compra de ingresos ya registrados
  * -- p. ej. se escribió mal, o llegó con OC y se registró sin ella.
  *
